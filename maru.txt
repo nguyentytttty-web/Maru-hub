@@ -1,0 +1,68 @@
+local Settings = { AutoFarm = false, AutoQuest = false, AutoBuy = false, AutoPickup = false, ESP = false, AutoHeal = false, FarmTargetName = "Slime", FarmRadius = 100, AutoHealHP = 0.4, -- heal when below 40% WalkSpeed = 16, JumpPower = 50, ServerHop = false, Delay = 0.5, }
+
+-- Services local Players = game:GetService("Players") local ReplicatedStorage = game:GetService("ReplicatedStorage") local RunService = game:GetService("RunService") local Workspace = game:GetService("Workspace") local TweenService = game:GetService("TweenService") local HttpService = game:GetService("HttpService")
+
+local LocalPlayer = Players.LocalPlayer local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait() local Humanoid = Character:WaitForChild("Humanoid") local Root = Character:WaitForChild("HumanoidRootPart")
+
+-- Utility functions local function safeWait(t) t = t or 0.03 local ok, err = pcall(function() wait(t) end) if not ok then -- fallback busy wait local start = tick() while tick() - start < t do end end end
+
+local function notify(title, text, duration) duration = duration or 3 if game:GetService("StarterGui"):FindFirstChild("SetCore") then pcall(function() game:GetService("StarterGui"):SetCore("SendNotification", {Title = title, Text = text, Duration = duration}) end) end end
+
+-- Basic movement helper (teleport via Tween) local function tweenTo(position) local dist = (Root.Position - position).Magnitude local speed = math.clamp(Settings.WalkSpeed, 8, 250) local time = math.max(0.1, dist / speed) local tweenInfo = TweenInfo.new(time, Enum.EasingStyle.Linear) local success, err = pcall(function() local tween = TweenService:Create(Root, tweenInfo, {CFrame = CFrame.new(position)}) tween:Play() tween.Completed:Wait() end) if not success then Root.CFrame = CFrame.new(position) end end
+
+-- Find NPCs by name local function findNpcsByName(name) local t = {} for _,v in pairs(Workspace:GetDescendants()) do if v:IsA("Model") and v.Name:lower():find(name:lower()) then if v:FindFirstChild("HumanoidRootPart") then table.insert(t, v) end end end return t end
+
+-- Simple combat function (attempts to attack via tool) local function equipBestTool() local backpack = LocalPlayer:FindFirstChildOfClass("Backpack") if not backpack then return end for _, item in pairs(LocalPlayer.Character:GetChildren()) do if item:IsA("Tool") then item.Parent = backpack end end -- prefer melee weapon for _, tool in pairs(backpack:GetChildren()) do if tool:IsA("Tool") then tool.Parent = LocalPlayer.Character return tool end end return nil end
+
+local function attackTarget(targetModel) if not targetModel or not targetModel:FindFirstChild("HumanoidRootPart") then return end local hrp = targetModel:FindFirstChild("HumanoidRootPart") local tool = equipBestTool() -- Move near target local pos = hrp.Position + (Vector3.new(math.random()-0.5,0,math.random()-0.5) * 3) tweenTo(pos) safeWait(0.1) -- If there's a remote event for attack in the game you'd replace the next part -- with the game's remote invocation. This template does not call unknown remotes. -- Instead we simulate clicking if a tool has an Activate if tool and tool:FindFirstChildWhichIsA("RemoteEvent") == nil then pcall(function() if tool:FindFirstChild("Handle") then -- attempt swing if tool:FindFirstChild("Activate") then tool:Activate() else -- simulate click by equipping and using local hrpPos = Root.Position Root.CFrame = CFrame.new(hrp.Position - (hrp.CFrame.LookVector * 2)) end end end) end end
+
+-- AutoFarm main loop (non-blocking) local farming = false spawn(function() while true do if Settings.AutoFarm then farming = true local npcs = findNpcsByName(Settings.FarmTargetName) if #npcs == 0 then notify("Maru", "Không tìm thấy NPC: "..Settings.FarmTargetName, 2) safeWait(2) else for _, npc in pairs(npcs) do if not Settings.AutoFarm then break end if npc:FindFirstChild("HumanoidRootPart") then local dist = (Root.Position - npc.HumanoidRootPart.Position).Magnitude if dist <= Settings.FarmRadius then attackTarget(npc) safeWait(Settings.Delay) else tweenTo(npc.HumanoidRootPart.Position + Vector3.new(0,3,0)) safeWait(0.1) end end end end else if farming then farming = false end safeWait(0.5) end safeWait(0.1) end end)
+
+-- AutoHeal spawn(function() while true do if Settings.AutoHeal then local humanoid = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") if humanoid and humanoid.Health / humanoid.MaxHealth <= Settings.AutoHealHP then -- attempt to heal via consumable or remote notify("Maru", "HP thấp - cố gắng hồi phục", 2) -- placeholder: if game has a heal remote, invoke it here end end safeWait(1) end end)
+
+-- AutoPickup (example: collect nearby dropped items named "Loot") spawn(function() while true do if Settings.AutoPickup then for _, obj in pairs(Workspace:GetChildren()) do if obj:IsA("BasePart") and obj.Name:lower():find("loot") then tweenTo(obj.Position) safeWait(0.2) end end end safeWait(0.7) end end)
+
+-- Simple ESP implementation local ESPFolder = Instance.new("Folder") ESPFolder.Name = "Maru_ESP" ESPFolder.Parent = Workspace
+
+local function createBoxForModel(model) if not model:IsA("Model") then return end if model:FindFirstChild("__MaruESP") then return end local tag = Instance.new("BoxHandleAdornment") tag.Name = "__MaruESP" tag.Adornee = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart tag.AlwaysOnTop = true tag.ZIndex = 10 tag.Size = Vector3.new(4,4,0.1) tag.Parent = ESPFolder end
+
+local function clearESP() for _,v in pairs(ESPFolder:GetChildren()) do v:Destroy() end end
+
+spawn(function() while true do if Settings.ESP then clearESP() for _, m in pairs(Workspace:GetDescendants()) do if m:IsA("Model") and m:FindFirstChild("Humanoid") and m ~= LocalPlayer.Character then if m:FindFirstChild("HumanoidRootPart") then createBoxForModel(m) end end end else clearESP() end safeWait(1) end end)
+
+-- Simple GUI (minimal, can be expanded) local StarterGui = game:GetService("StarterGui") local screenGui = Instance.new("ScreenGui") screenGui.Name = "Maru_GUI" screenGui.ResetOnSpawn = false screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local mainFrame = Instance.new("Frame") mainFrame.Size = UDim2.new(0,300,0,320) mainFrame.Position = UDim2.new(0,20,0,80) mainFrame.BackgroundTransparency = 0.15 mainFrame.BackgroundColor3 = Color3.fromRGB(20,20,20) mainFrame.BorderSizePixel = 0 mainFrame.Parent = screenGui
+
+local title = Instance.new("TextLabel") title.Size = UDim2.new(1,0,0,30) title.Text = "Maru - Full chức năng (Mẫu)" title.TextColor3 = Color3.new(1,1,1) title.BackgroundTransparency = 1 title.Parent = mainFrame
+
+local function makeToggle(name, y, settingKey) local lbl = Instance.new("TextLabel") lbl.Size = UDim2.new(0,170,0,24) lbl.Position = UDim2.new(0,10,0,y) lbl.Text = name lbl.TextColor3 = Color3.new(1,1,1) lbl.BackgroundTransparency = 1 lbl.TextXAlignment = Enum.TextXAlignment.Left lbl.Parent = mainFrame
+
+local btn = Instance.new("TextButton")
+btn.Size = UDim2.new(0,80,0,24)
+btn.Position = UDim2.new(0,180,0,y)
+btn.Text = Settings[settingKey] and "ON" or "OFF"
+btn.Parent = mainFrame
+btn.MouseButton1Click:Connect(function()
+    Settings[settingKey] = not Settings[settingKey]
+    btn.Text = Settings[settingKey] and "ON" or "OFF"
+end)
+
+end
+
+makeToggle("AutoFarm", 40, "AutoFarm") makeToggle("AutoQuest", 70, "AutoQuest") makeToggle("AutoBuy", 100, "AutoBuy") makeToggle("AutoPickup", 130, "AutoPickup") makeToggle("ESP", 160, "ESP") makeToggle("AutoHeal", 190, "AutoHeal")
+
+-- sliders / inputs local targetLabel = Instance.new("TextLabel") targetLabel.Size = UDim2.new(0,280,0,24) targetLabel.Position = UDim2.new(0,10,0,220) targetLabel.Text = "Target NPC: "..Settings.FarmTargetName targetLabel.BackgroundTransparency = 1 targetLabel.TextColor3 = Color3.new(1,1,1) targetLabel.Parent = mainFrame
+
+local targetBox = Instance.new("TextBox") targetBox.Size = UDim2.new(0,240,0,24) targetBox.Position = UDim2.new(0,10,0,250) targetBox.Text = Settings.FarmTargetName targetBox.Parent = mainFrame
+
+local applyBtn = Instance.new("TextButton") applyBtn.Size = UDim2.new(0,60,0,24) applyBtn.Position = UDim2.new(0,260,0,250) applyBtn.Text = "Áp dụng" applyBtn.Parent = mainFrame applyBtn.MouseButton1Click:Connect(function() Settings.FarmTargetName = tostring(targetBox.Text) targetLabel.Text = "Target NPC: "..Settings.FarmTargetName notify("Maru", "Đã cập nhật target: "..Settings.FarmTargetName) end)
+
+-- Hotkeys local UserInput = game:GetService("UserInputService") UserInput.InputBegan:Connect(function(inp, gameProcessed) if gameProcessed then return end if inp.KeyCode == Enum.KeyCode.F then Settings.AutoFarm = not Settings.AutoFarm notify("Maru", "AutoFarm: "..tostring(Settings.AutoFarm)) end if inp.KeyCode == Enum.KeyCode.E then Settings.ESP = not Settings.ESP notify("Maru", "ESP: "..tostring(Settings.ESP)) end end)
+
+-- Cleanup on exit LocalPlayer.AncestryChanged:Connect(function() if not LocalPlayer:IsDescendantOf(game) then if screenGui then screenGui:Destroy() end clearESP() end end)
+
+-- Final note: This script is a general template. Real game integration often requires -- calling specific RemoteEvents / RemoteFunctions provided by the game (quest accept, claim reward, attack remotes etc.). -- Modify carefully and test on private servers.
+
+print("Maru Full loaded - mở GUI để điều khiển") notify("Maru", "Script template đã sẵn sàng", 4)
+
